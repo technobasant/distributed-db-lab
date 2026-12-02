@@ -108,7 +108,7 @@ Bolting an entity index onto the time-led key recovers part of the read speed (3
 | Chunk interval 1 h / 1 day / 7 days | 288 / 12 / 3 chunks; planning p50 for a 2.5-day query 1.60 / 0.17 / 0.16 |
 | Candles 1 m → 1 h → 1 day | built in 14.0 s; daily candles 0.157 vs 15.3 from raw; verified against raw |
 | Retention | 9 of 12 raw chunks dropped in 79 ms; every daily candle kept |
-| Insert-only table, before → after VACUUM | 0 → 100% all-visible pages; 24,695 → 0 heap blocks; 88.0 → 2.5 |
+| Insert-only table, before → after VACUUM | 0 → 100% all-visible pages; 24,695 → 0 heap blocks; 87.97 → 2.55 ms |
 
 ### ClickHouse: 2 shards × 2 replicas, 10M events
 
