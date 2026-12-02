@@ -245,10 +245,11 @@ cmd_skew() {
   # move clears improvement_threshold. Set the base cost to 0 for this session
   # only: citus_rebalance_start plans the moves in the calling session, so the
   # setting applies to the plan it schedules, and nothing is changed server-wide.
+  # stderr is kept: the planner's NOTICEs say which moves it skipped and why.
   psql_c -c "SET citus.rebalancer_by_disk_size_base_cost = 0;" \
     -c "SELECT count(*) AS shard_rows_to_move FROM get_rebalance_table_shards_plan(rebalance_strategy => 'by_disk_size');" \
     -c "SELECT citus_rebalance_start(rebalance_strategy => 'by_disk_size');" \
-    -c "SELECT citus_rebalance_wait();" | tee "$OUT/skew-base-cost-zero.txt"
+    -c "SELECT citus_rebalance_wait();" 2>&1 | tee "$OUT/skew-base-cost-zero.txt"
   {
     psql_c -c "SELECT state, coalesce((details->'task_state_counts'->>'done')::int, 0) AS tasks_done,
                  round(extract(epoch FROM finished_at - started_at)::numeric, 1) AS seconds
