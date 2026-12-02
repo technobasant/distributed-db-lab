@@ -176,6 +176,55 @@ These cost more time than everything that worked, and none of them came with an 
 - **Lab credentials only.** Postgres nodes use `lab-dev-only` and trust each other on the compose network; the ClickHouse default user has no password. Never copy the compose files into production.
 - **Not a vendor benchmark.** The engines were configured equally, not tuned individually; each would do better with an expert's settings.
 
+## Use this in your system
+
+### The problem
+
+What decides whether scaling out works is which key every table carries, which constraints have to change before the first table can be distributed, what a rebalance does to the latency of the writes that keep arriving, and what to do about the one customer whose data is seven times the size of everyone else's.
+
+### What to copy
+
+| File | What it does | What to change for your system |
+|---|---|---|
+| [`tools/plan_distribution.py`](tools/plan_distribution.py) | Reads a single-node schema's catalog, picks the root table and distribution key, and reports each problem that stops `create_distributed_table`, for example `PK_WITHOUT_KEY`, `FK_WITHOUT_KEY`, `FK_TO_LOCAL`, `NULL_KEY`, `MISSING_KEY` and `MIXED_CASE`, with the SQL that fixes it | `--root`, `--key`, `--schema`, `--reference-max-rows` when the inferred tenant is wrong |
+| [`tests/test_planner.py`](tests/test_planner.py) | Unit tests of the planner on an in-memory catalog: every failure class, fixes ordered before distribution, every foreign key dropped before any table is distributed | Add the catalog shapes from your schema |
+| [`citus/sql/03-naive-attempt.sql`](citus/sql/03-naive-attempt.sql) | The six ways a normal schema fails `create_distributed_table`, one at a time, each rolled back so the next error surfaces | Table and column names, to see your own errors in order |
+| [`citus/scripts/citus.sh`](citus/scripts/citus.sh) | One subcommand per step (`naive`, `plan`, `migrate`, `verify`, `colocation`, `rebalance`, `skew`), with evidence written to `results/citus/` | The DSN and node names |
+| [`tools/bench.py`](tools/bench.py) | `latency`, `load` and `summarize`: percentiles per query, a read/write mix with every operation timed, and before/during/after windows around a mark such as a rebalance | The queries; `load` writes to an `events` table with the lab's columns |
+| [`timescaledb/sql/07-insert-only-vacuum.sql`](timescaledb/sql/07-insert-only-vacuum.sql) | Shows an index-only scan reading heap blocks until `VACUUM` sets the visibility map on an insert-only table | Table and index |
+| [`timescaledb/sql/04-compress.sql`](timescaledb/sql/04-compress.sql), [`05-caggs.sql`](timescaledb/sql/05-caggs.sql), [`06-retention.sql`](timescaledb/sql/06-retention.sql) | Columnstore segmented by what the queries filter on, hierarchical candles from continuous aggregates, retention that keeps the aggregates | The segment-by column, bucket widths and retention windows |
+| [`clickhouse/sql/02-variants.sql`](clickhouse/sql/02-variants.sql), [`clickhouse/sql/01-schema.sql`](clickhouse/sql/01-schema.sql) | The same rows under two sort keys and two column types, to measure what each buys; the replicated schema | The sort key and columns |
+| [`clickhouse/config/cluster.xml`](clickhouse/config/cluster.xml) | The 2 shards by 2 replicas cluster definition | Hosts, shard and replica counts |
+| [`MEASUREMENTS.md`](MEASUREMENTS.md) | The method for each figure, with the file it came from | Use it as the template for your own record |
+
+### Checks to run against your own system
+
+The planner reads the catalog of any single-node Postgres schema and writes a report and the fix SQL for you to review:
+
+```bash
+python tools/plan_distribution.py --dsn postgresql://postgres@localhost:5432/app \
+    --report results/plan.json --sql results/plan.sql
+```
+
+The latency harness takes any DSN and any query; `%(tenant)s` in the SQL is replaced per run by a seeded random tenant:
+
+```bash
+python tools/bench.py latency --dsn $DSN --sql "SELECT ..." --runs 30
+python tools/bench.py latency --clickhouse http://localhost:8123 --sql "SELECT ..."
+```
+
+### Decisions to carry over
+
+* **Distribute every tenant table by `tenant_id`, co-located with `tenants`.** The same join takes 1,252 ms co-located against 5,206 ms repartitioned. Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Co-located vs repartition join"; the decision is in the README's [Decisions](#decisions).
+* **Isolate the whale before rebalancing, and set the base cost to 0 for small shards.** "`by_disk_size` balances by count when shards are small": it "saw a cluster 2.36× apart as balanced and declined every move", and "setting it to 0 balanced the nodes to 1.10×". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Size skew and the whale".
+* **Choose the TimescaleDB primary-key order by the queries.** Entity-led key: "entity queries 2–3× faster, index 1.43× the heap vs 0.91× for time-led". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Key order".
+* **Put the tenant first in the ClickHouse sort key.** "one tenant reads 49,152 rows with a tenant-first `ORDER BY` vs 4,168,647 with `ORDER BY (ts)`". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Sort key and column types".
+* **Vacuum insert-only tables.** "a query the index could answer alone read 24,695 heap blocks until VACUUM set the visibility map; then an index-only scan read none, 88 ms → 2.5 ms". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Insert-only vacuum".
+
+### What this does not cover
+
+From [Limits](#limits): every node is a container on one host, so there is no real network between nodes, no partitions, and loopback latency. The data is generated, not captured from production. PgBouncer in front of the coordinator, network partitions and multi-host latency were not measured. There is one ClickHouse Keeper, which is not a quorum. The engines were configured equally, not tuned individually. The compose files use lab credentials only and should not be copied into production.
+
 ## Related
 
 - [db-failover-lab](https://github.com/technobasant/db-failover-lab) — six engines, eight failover scenarios, the same rule: one container per node, every figure measured.
