@@ -21,6 +21,7 @@ setup:
 	uv sync
 
 check:
+	@command -v shellcheck >/dev/null || { echo "make check needs shellcheck: brew install shellcheck, or apt-get install shellcheck" >&2; exit 1; }
 	uv run ruff check tools tests
 	uv run ruff format --check tools tests
 	uv run pytest -q

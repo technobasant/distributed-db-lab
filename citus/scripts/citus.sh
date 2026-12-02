@@ -238,6 +238,25 @@ cmd_skew() {
     echo "## node bytes after isolating the whale and rebalancing by disk size"
     node_bytes
   } | tee "$OUT/skew-after.tsv"
+
+  # The default strategy declined every move above. citus_shard_cost_by_disk_size
+  # adds a fixed 100 MiB (citus.rebalancer_by_disk_size_base_cost) to every shard
+  # group, which on shards of tens of MB flattens the cost differences until no
+  # move clears improvement_threshold. Set the base cost to 0 for this session
+  # only: citus_rebalance_start plans the moves in the calling session, so the
+  # setting applies to the plan it schedules, and nothing is changed server-wide.
+  psql_c -c "SET citus.rebalancer_by_disk_size_base_cost = 0;" \
+    -c "SELECT count(*) AS shard_rows_to_move FROM get_rebalance_table_shards_plan(rebalance_strategy => 'by_disk_size');" \
+    -c "SELECT citus_rebalance_start(rebalance_strategy => 'by_disk_size');" \
+    -c "SELECT citus_rebalance_wait();" | tee "$OUT/skew-base-cost-zero.txt"
+  {
+    psql_c -c "SELECT state, coalesce((details->'task_state_counts'->>'done')::int, 0) AS tasks_done,
+                 round(extract(epoch FROM finished_at - started_at)::numeric, 1) AS seconds
+               FROM citus_rebalance_status() ORDER BY job_id DESC LIMIT 1;"
+    psql_c -c "SELECT nodename, count(DISTINCT shardid) FILTER (WHERE table_name::text = 'events') AS event_shards,
+                 sum(shard_size) AS bytes, pg_size_pretty(sum(shard_size)) AS size
+               FROM citus_shards WHERE nodename <> 'coordinator' GROUP BY 1 ORDER BY 1;"
+  } | tee -a "$OUT/skew-base-cost-zero.txt"
 }
 
 cmd_pool() {

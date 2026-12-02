@@ -58,7 +58,7 @@ flowchart LR
 
 ## Quick start
 
-Docker with at least 8 CPUs and 12 GB for the VM, [uv](https://docs.astral.sh/uv/), and about 10 GB of disk. Run **one part at a time** and tear it down before the next.
+Docker with at least 8 CPUs and 12 GB for the VM, [uv](https://docs.astral.sh/uv/), and about 10 GB of disk; [shellcheck](https://www.shellcheck.net/) too if you run `make check`. Run **one part at a time** and tear it down before the next.
 
 ```bash
 make setup          # uv venv + dependencies
