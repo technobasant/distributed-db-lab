@@ -4,7 +4,7 @@ Scaling PostgreSQL out with Citus, time-series at scale with TimescaleDB, and a 
 
 [![ci](https://github.com/technobasant/distributed-db-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/technobasant/distributed-db-lab/actions/workflows/ci.yml)
 
-Horizontal scale is usually sold as a topology diagram: add nodes, data spreads, queries get faster. What actually decides whether it works is less photogenic — which key every table carries, which constraints have to change before the first table can be distributed, what a rebalance does to the latency of the writes that keep arriving, and what to do about the one customer whose data is seven times the size of everyone else's.
+Horizontal scale is usually sold as a topology diagram: add nodes, data spreads, queries get faster. What actually decides whether it works is less photogenic — which key every table carries, which constraints have to change before the first table can be distributed, what a rebalance does to the latency of the writes that keep arriving, and what to do about the one customer whose shard is 7.4 times the median shard.
 
 This lab rebuilds, from scratch and on generated data, the patterns I worked through in production: a warehouse migrated table by table onto Citus, and an audit of a multi-terabyte TimescaleDB hypertable whose index outweighed its data. Every number below was measured on this rig and is in [MEASUREMENTS.md](MEASUREMENTS.md) with its method and the file it came from.
 
@@ -20,7 +20,7 @@ Citus has been part of my work since 2021; [citusdata/citus#4776](https://github
 | | Size skew needs splitting, not moving | the whale's shard is 7.9× the median; isolating it, then a size-based rebalance with the base cost at 0, takes node sizes from 2.10× apart to 1.08× |
 | [`timescaledb/`](timescaledb) | The primary-key order is a trade-off, not a rule | entity-led key: entity queries 2–3× faster, index 1.43× the heap vs 0.91× for time-led |
 | | Compression and aggregates are where the big wins are | columnstore **17.0×** smaller and 4.5× faster on entity range scans; daily candles from a continuous aggregate in 0.157 ms vs 15.3 ms |
-| | Insert-only tables need vacuum too | a query the index could answer alone read 24,695 heap blocks until VACUUM set the visibility map; then an index-only scan read none, 88 ms → 2.5 ms |
+| | Insert-only tables need vacuum too | a query the index could answer alone read 24,695 heap blocks until VACUUM set the visibility map; then an index-only scan read none, 87.97 → 2.55 ms |
 | [`clickhouse/`](clickhouse) | The sort key is the index | one tenant reads 49,152 rows with a tenant-first `ORDER BY` vs 4,168,647 with `ORDER BY (ts)` |
 | | Replication survives a node loss without stopping writes | a replica down for 60 s: 40/40 inserts and 30/30 reads succeeded; it caught up 0.8 s after it was serving |
 | [`compare/`](compare) | One dataset, four engines, no winner declared | ingest rate, size on disk and four queries, warm and cold |
@@ -180,16 +180,16 @@ These cost more time than everything that worked, and none of them came with an 
 
 ### The problem
 
-What decides whether scaling out works is which key every table carries, which constraints have to change before the first table can be distributed, what a rebalance does to the latency of the writes that keep arriving, and what to do about the one customer whose data is seven times the size of everyone else's.
+What decides whether scaling out works is which key every table carries, which constraints have to change before the first table can be distributed, what a rebalance does to the latency of the writes that keep arriving, and what to do about the one customer whose shard is 7.4 times the median shard.
 
 ### What to copy
 
 | File | What it does | What to change for your system |
 |---|---|---|
-| [`tools/plan_distribution.py`](tools/plan_distribution.py) | Reads a single-node schema's catalog, picks the root table and distribution key, and reports each problem that stops `create_distributed_table`, for example `PK_WITHOUT_KEY`, `FK_WITHOUT_KEY`, `FK_TO_LOCAL`, `NULL_KEY`, `MISSING_KEY` and `MIXED_CASE`, with the SQL that fixes it | `--root`, `--key`, `--schema`, `--reference-max-rows` when the inferred tenant is wrong |
+| [`tools/plan_distribution.py`](tools/plan_distribution.py) | Reads a single-node schema's catalog, picks the root table and distribution key, and reports each problem that stops `create_distributed_table`, for example `PK_WITHOUT_KEY`, `FK_WITHOUT_KEY`, `FK_TO_LOCAL`, `NULL_KEY`, `MISSING_KEY` and `MIXED_CASE`, with the SQL that fixes it | `--root`, `--key`, `--schema`, `--reference-max-rows` when the inferred tenant is wrong. Run it against a replica or a staging copy: it counts NULLs in every nullable key column, a full scan per column. The backfill SQL assumes tenant id 0 is free |
 | [`tests/test_planner.py`](tests/test_planner.py) | Unit tests of the planner on an in-memory catalog: every failure class, fixes ordered before distribution, every foreign key dropped before any table is distributed | Add the catalog shapes from your schema |
 | [`citus/sql/03-naive-attempt.sql`](citus/sql/03-naive-attempt.sql) | The six ways a normal schema fails `create_distributed_table`, one at a time, each rolled back so the next error surfaces | Table and column names, to see your own errors in order |
-| [`citus/scripts/citus.sh`](citus/scripts/citus.sh) | One subcommand per step (`naive`, `plan`, `migrate`, `verify`, `colocation`, `rebalance`, `skew`), with evidence written to `results/citus/` | The DSN and node names |
+| [`citus/scripts/citus.sh`](citus/scripts/citus.sh) | One subcommand per step (`naive`, `plan`, `migrate`, `verify`, `colocation`, `rebalance`, `skew`), with evidence written to `results/citus/` | Lab orchestration over `docker compose`: copy the order of steps, not the script |
 | [`tools/bench.py`](tools/bench.py) | `latency`, `load` and `summarize`: percentiles per query, a read/write mix with every operation timed, and before/during/after windows around a mark such as a rebalance | The queries; `load` writes to an `events` table with the lab's columns |
 | [`timescaledb/sql/07-insert-only-vacuum.sql`](timescaledb/sql/07-insert-only-vacuum.sql) | Shows an index-only scan reading heap blocks until `VACUUM` sets the visibility map on an insert-only table | Table and index |
 | [`timescaledb/sql/04-compress.sql`](timescaledb/sql/04-compress.sql), [`05-caggs.sql`](timescaledb/sql/05-caggs.sql), [`06-retention.sql`](timescaledb/sql/06-retention.sql) | Columnstore segmented by what the queries filter on, hierarchical candles from continuous aggregates, retention that keeps the aggregates | The segment-by column, bucket widths and retention windows |
@@ -202,15 +202,15 @@ What decides whether scaling out works is which key every table carries, which c
 The planner reads the catalog of any single-node Postgres schema and writes a report and the fix SQL for you to review:
 
 ```bash
-python tools/plan_distribution.py --dsn postgresql://postgres@localhost:5432/app \
+uv run python tools/plan_distribution.py --dsn postgresql://postgres@localhost:5432/app \
     --report results/plan.json --sql results/plan.sql
 ```
 
-The latency harness takes any DSN and any query; `%(tenant)s` in the SQL is replaced per run by a seeded random tenant:
+The latency harness takes any DSN and any query; `%(tenant)s` in the SQL is replaced per run by a seeded random tenant, drawn from `--tenants <lo>..<hi>` (integer tenant ids, default `2..2000`):
 
 ```bash
-python tools/bench.py latency --dsn $DSN --sql "SELECT ..." --runs 30
-python tools/bench.py latency --clickhouse http://localhost:8123 --sql "SELECT ..."
+uv run python tools/bench.py latency --dsn $DSN --sql "SELECT ..." --tenants <lo>..<hi> --runs 30
+uv run python tools/bench.py latency --clickhouse http://localhost:8123 --sql "SELECT ..." --tenants <lo>..<hi>
 ```
 
 ### Decisions to carry over
@@ -219,7 +219,7 @@ python tools/bench.py latency --clickhouse http://localhost:8123 --sql "SELECT .
 * **Isolate the whale before rebalancing, and set the base cost to 0 for small shards.** "`by_disk_size` balances by count when shards are small": it "saw a cluster 2.36× apart as balanced and declined every move", and "setting it to 0 balanced the nodes to 1.10×". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Size skew and the whale".
 * **Choose the TimescaleDB primary-key order by the queries.** Entity-led key: "entity queries 2–3× faster, index 1.43× the heap vs 0.91× for time-led". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Key order".
 * **Put the tenant first in the ClickHouse sort key.** "one tenant reads 49,152 rows with a tenant-first `ORDER BY` vs 4,168,647 with `ORDER BY (ts)`". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Sort key and column types".
-* **Vacuum insert-only tables.** "a query the index could answer alone read 24,695 heap blocks until VACUUM set the visibility map; then an index-only scan read none, 88 ms → 2.5 ms". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Insert-only vacuum".
+* **Vacuum insert-only tables.** "a query the index could answer alone read 24,695 heap blocks until VACUUM set the visibility map; then an index-only scan read none, 87.97 → 2.55 ms". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Insert-only vacuum".
 
 ### What this does not cover
 
