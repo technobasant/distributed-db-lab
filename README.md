@@ -4,7 +4,7 @@ Scaling PostgreSQL out with Citus, time-series at scale with TimescaleDB, and a 
 
 [![ci](https://github.com/technobasant/distributed-db-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/technobasant/distributed-db-lab/actions/workflows/ci.yml)
 
-Horizontal scale is usually sold as a topology diagram: add nodes, data spreads, queries get faster. What actually decides whether it works is less photogenic — which key every table carries, which constraints have to change before the first table can be distributed, what a rebalance does to the latency of the writes that keep arriving, and what to do about the one customer whose shard is 7.4 times the median shard.
+Horizontal scale is usually sold as a topology diagram: add nodes, data spreads, queries get faster. What actually decides whether it works is less photogenic — which key every table carries, which constraints have to change before the first table can be distributed, what a rebalance does to the latency of the writes that keep arriving, and what to do about the one customer whose shard is 7.9 times the median shard.
 
 This lab rebuilds, from scratch and on generated data, the patterns I worked through in production: a warehouse migrated table by table onto Citus, and an audit of a multi-terabyte TimescaleDB hypertable whose index outweighed its data. Every number below was measured on this rig and is in [MEASUREMENTS.md](MEASUREMENTS.md) with its method and the file it came from.
 
@@ -180,7 +180,7 @@ These cost more time than everything that worked, and none of them came with an 
 
 ### The problem
 
-What decides whether scaling out works is which key every table carries, which constraints have to change before the first table can be distributed, what a rebalance does to the latency of the writes that keep arriving, and what to do about the one customer whose shard is 7.4 times the median shard.
+What decides whether scaling out works is which key every table carries, which constraints have to change before the first table can be distributed, what a rebalance does to the latency of the writes that keep arriving, and what to do about the one customer whose shard is 7.9 times the median shard.
 
 ### What to copy
 
@@ -216,7 +216,7 @@ uv run python tools/bench.py latency --clickhouse http://localhost:8123 --sql "S
 ### Decisions to carry over
 
 * **Distribute every tenant table by `tenant_id`, co-located with `tenants`.** The same join takes 1,252 ms co-located against 5,206 ms repartitioned. Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Co-located vs repartition join"; the decision is in the README's [Decisions](#decisions).
-* **Isolate the whale before rebalancing, and set the base cost to 0 for small shards.** "`by_disk_size` balances by count when shards are small": it "saw a cluster 2.36× apart as balanced and declined every move", and "setting it to 0 balanced the nodes to 1.10×". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Size skew and the whale".
+* **Isolate the whale before rebalancing, and set the base cost to 0 for small shards.** "`by_disk_size` balances by count when shards are small": it "saw a cluster 2.10× apart as balanced and declined every move", and "setting it to 0 balanced the nodes to 1.08×". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Size skew and the whale".
 * **Choose the TimescaleDB primary-key order by the queries.** Entity-led key: "entity queries 2–3× faster, index 1.43× the heap vs 0.91× for time-led". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Key order".
 * **Put the tenant first in the ClickHouse sort key.** "one tenant reads 49,152 rows with a tenant-first `ORDER BY` vs 4,168,647 with `ORDER BY (ts)`". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Sort key and column types".
 * **Vacuum insert-only tables.** "a query the index could answer alone read 24,695 heap blocks until VACUUM set the visibility map; then an index-only scan read none, 87.97 → 2.55 ms". Measured in [MEASUREMENTS.md](MEASUREMENTS.md), "Insert-only vacuum".
