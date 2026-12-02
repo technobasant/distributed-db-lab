@@ -1,23 +1,39 @@
 SET
+NOTICE:  Ignoring move of shard 102103 from worker3:5432 to worker1:5432, because the move only brings a small improvement relative to the shard its size
+DETAIL:  The balance improvement of 0.458059 is lower than the improvement_threshold of 0.5
+NOTICE:  Ignored 1 moves, all of which are shown in notices above
+HINT:  If you do want these moves to happen, try changing improvement_threshold to a lower value than what it is now (0.5).
  shard_rows_to_move 
 --------------------
-                 16
+                 24
 (1 row)
+
+NOTICE:  Ignoring move of shard 102103 from worker3:5432 to worker1:5432, because the move only brings a small improvement relative to the shard its size
+DETAIL:  The balance improvement of 0.458059 is lower than the improvement_threshold of 0.5
+NOTICE:  Ignored 1 moves, all of which are shown in notices above
+HINT:  If you do want these moves to happen, try changing improvement_threshold to a lower value than what it is now (0.5).
+NOTICE:  Scheduled 3 moves as job 2
+DETAIL:  Rebalance scheduled as background job
+HINT:  To monitor progress, run: SELECT * FROM citus_rebalance_status();
  citus_rebalance_start 
 -----------------------
-                     4
+                     2
 (1 row)
+
  citus_rebalance_wait 
 ----------------------
  
 (1 row)
-  state   | tasks | seconds 
-----------+-------+---------
- finished |     0 |    13.9
+
+  state   | tasks_done | seconds 
+----------+------------+---------
+ finished |          3 |     6.7
 (1 row)
+
  nodename | event_shards |   bytes   |  size  
 ----------+--------------+-----------+--------
- worker1  |           13 | 438181888 | 418 MB
- worker2  |           13 | 455786496 | 435 MB
- worker3  |            8 | 414670848 | 395 MB
+ worker1  |           14 | 424812544 | 405 MB
+ worker2  |           13 | 438427648 | 418 MB
+ worker3  |            7 | 405471232 | 387 MB
 (3 rows)
+

@@ -1,0 +1,5 @@
+ job_id |  state   | job_type  |           description           |          started_at           |          finished_at          |                     details                     
+--------+----------+-----------+---------------------------------+-------------------------------+-------------------------------+-------------------------------------------------
+      1 | finished | rebalance | Rebalance all colocation groups | 2026-12-02 14:24:30.421566+00 | 2026-12-02 14:24:55.751535+00 | {"tasks": [], "task_state_counts": {"done": 8}}
+(1 row)
+

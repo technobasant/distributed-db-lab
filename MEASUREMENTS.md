@@ -97,19 +97,24 @@ Load: 8 threads for 600 s, 80% one-tenant reads / 20% single-row inserts, agains
 - 7 shard-group moves plus reference-table replication took **37.1 s**.
 - The "after" window is slower than "during" while nothing was moving; host load rose from 11.6 to 31.1 over the run, so I do not attribute it to the cluster.
 - **The eighth move failed** — see Failures in the README. After removing the stale cleanup rows (`rebalance-repair.log`) it completed in **5.3 s**.
+- A clean run of `make citus` on 2026-12-02, with no stale cleanup row, ran 7 shard-group moves plus reference-table replication — 8 tasks, all done — in **25.3 s** (`rebalance-clean-run-status.txt`); the `events` shards went from 16 · 16 · 0 to 12 · 13 · 7 (`rebalance-clean-run-after.tsv`). That run's other rebalance files are not kept; the figures above come from the run that hit the failure.
 - Earlier attempts are kept: `rebalance-attempt1-no-replica-identity.log` (a table without a primary key blocked the rebalancer), `rebalance-attempt2-harness-bug-summary.json` (my harness reused insert ids; superseded).
 
 ### Size skew and the whale — `skew-before.tsv`, `isolate*.log`, `skew-after.tsv`, `skew-base-cost-zero.txt`
 
 | | |
 |---|---|
-| largest `events` shard (the whale's) | 171,687,936 bytes |
-| median `events` shard | 23,109,632 bytes (**7.4×** smaller) |
-| node bytes after the default (`by_disk_size`) rebalance | worker1 358.4 MB · worker2 282.5 MB · worker3 665.1 MB (max/min **2.36**) |
-| moves `by_disk_size` would make next | 0 — every candidate's "balance improvement" fell below `improvement_threshold` 0.5 |
-| why | `citus_shard_cost_by_disk_size` adds a fixed 100 MiB (104.9 MB, `citus.rebalancer_by_disk_size_base_cost`) to every shard group; one group measured 51.7 MB of data and was costed at 156.6 MB |
-| `isolate_tenant_to_new_shard('tenants', 1, 'CASCADE')` | **12.8 s**; the whale's events shard is now 142,090,240 bytes, the whale alone |
-| `by_disk_size` with the base cost set to 0 | 2 shard-group moves in **13.9 s** → 438.2 MB · 455.8 MB · 414.7 MB (max/min **1.10**) |
+| largest `events` shard (the whale's) | 170,180,608 bytes |
+| median `events` shard | 21,471,232 bytes (**7.9×** smaller) |
+| node bytes after the default (`by_shard_count`) rebalance | worker1 344.5 MB · worker2 297.8 MB · worker3 624.7 MB (max/min **2.10**) |
+| moves each strategy would plan next | `by_shard_count` 24 rows (3 shard groups), `by_disk_size` 8 rows (1 shard group) |
+| `isolate_tenant_to_new_shard('tenants', 1, 'CASCADE')` | **6.4 s**; the whale's events shard is now 142,090,240 bytes, the whale alone |
+| default `by_disk_size` rebalance after the isolation | **0 moves** in 0.5 s; nodes 344.5 MB · 297.8 MB · 625.9 MB (max/min **2.10**) |
+| why | `citus_shard_cost_by_disk_size` adds a fixed 100 MiB (104.9 MB, `citus.rebalancer_by_disk_size_base_cost`) to every shard group, which flattens the cost differences between shards of tens of MB |
+| `by_disk_size` with the base cost set to 0 | plan of 24 rows (3 shard groups × 8 co-located tables); 3 shard-group moves in **6.7 s** → 424.8 MB · 438.4 MB · 405.5 MB (max/min **1.08**); `events` shards 14 · 13 · 7 |
+| the move it still skipped | shard 102103, worker3 → worker1: improvement 0.458, below `improvement_threshold` 0.5 (the planner's notice is in `skew-base-cost-zero.txt`) |
+
+On 2026-12-02 these figures replaced the first published run (2.36× → 1.10×), which started from the layout left after the hand-repaired eighth move (above); `make citus` now reproduces the figures in this table. Byte counts move a few percent from run to run; the move counts (none by default, three with the base cost at 0) did not.
 
 The first isolation attempt failed (`isolate-attempt1-output-plugin-blocked.log`): see Failures.
 

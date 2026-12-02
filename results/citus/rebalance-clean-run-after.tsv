@@ -1,0 +1,5 @@
+nodename	shards	size	bytes
+worker1	12	270 MB	282918912
+worker2	13	234 MB	245170176
+worker3	7	491 MB	514727936
+(3 rows)
